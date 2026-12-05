@@ -1829,6 +1829,45 @@
         let enabled = false;
         let carolCursor = 0;
 
+        // ---- 采样音效：assets/sfx/<kind>.mp3 存在时覆盖对应的合成音 ----
+        // 想换音效只需替换同名文件，无需改代码；文件缺失/解码失败会自动退回原来的合成音。
+        const SAMPLE_SRC = { click: 'assets/sfx/click.mp3' };
+        const SAMPLE_GAIN = { click: 0.75 };
+        const sampleBufs = new Map();
+        let sampleLoading = false;
+        let lastSampleSrc = null;
+
+        function loadSamples(ac) {
+          if (sampleLoading) return;
+          sampleLoading = true;
+          for (const [kind, src] of Object.entries(SAMPLE_SRC)) {
+            fetch(src)
+              .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+              .then((buf) => new Promise((res, rej) => ac.decodeAudioData(buf, res, rej)))
+              .then((audio) => sampleBufs.set(kind, audio))
+              .catch(() => { /* 退回合成音 */ });
+          }
+        }
+
+        function playSample(kind) {
+          const buf = sampleBufs.get(kind);
+          if (!buf || !ctx) return false;
+          try {
+            if (lastSampleSrc) { try { lastSampleSrc.stop(); } catch (_) {} }
+            const src = ctx.createBufferSource();
+            const g = ctx.createGain();
+            src.buffer = buf;
+            g.gain.value = SAMPLE_GAIN[kind] ?? 0.8;
+            src.connect(g).connect(ctx.destination);
+            src.start();
+            lastSampleSrc = src;
+            src.onended = () => { if (lastSampleSrc === src) lastSampleSrc = null; };
+            return true;
+          } catch (_) {
+            return false;
+          }
+        }
+
         function ensureCtx() {
           if (!ctx) {
             const AC = window.AudioContext || window.webkitAudioContext;
@@ -1837,6 +1876,7 @@
           if (ctx && ctx.state === 'suspended') {
             ctx.resume().catch(() => {});
           }
+          if (ctx) loadSamples(ctx);
           return ctx;
         }
 
@@ -1868,6 +1908,9 @@
           const now = ac.currentTime;
 
           try {
+            // 优先播放采样音效（如 assets/sfx/click.mp3），没有则走下面的合成音
+            if (playSample(kind)) return;
+
             if (kind === 'click') {
               const osc = ac.createOscillator();
               const gain = ac.createGain();
