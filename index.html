@@ -1837,6 +1837,7 @@
         const sampleBufs = new Map();
         let sampleLoading = false;
         let lastSampleSrc = null;
+        let pendingSample = null; // 解码未完成时先记下，解码完自动补播
 
         function loadSamples(ac) {
           if (sampleLoading) return;
@@ -1845,14 +1846,25 @@
             fetch(src)
               .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
               .then((buf) => new Promise((res, rej) => ac.decodeAudioData(buf, res, rej)))
-              .then((audio) => sampleBufs.set(kind, audio))
+              .then((audio) => {
+                sampleBufs.set(kind, audio);
+                // 解码完成时若有挂起的播放请求（首次点击太快），立刻补播
+                if (pendingSample === kind && ctx && ctx.state === 'running') {
+                  pendingSample = null;
+                  playSample(kind);
+                }
+              })
               .catch(() => { /* 退回合成音 */ });
           }
         }
 
         function playSample(kind) {
           const buf = sampleBufs.get(kind);
-          if (!buf || !ctx) return false;
+          if (!buf || !ctx) {
+            // 还没解码好：记下来，解码完成后补播（避免"第一次点击没声音"）
+            if (ctx) pendingSample = kind;
+            return false;
+          }
           try {
             if (lastSampleSrc) { try { lastSampleSrc.stop(); } catch (_) {} }
             const src = ctx.createBufferSource();
@@ -2000,8 +2012,19 @@
           playFoley('celesta', noteIdx / PENTATONIC_HZ.length);
         }
 
-        return { unlockAndEnable, toggle, playFoley, playCarolStep };
+        function preload() { try { ensureCtx(); } catch (_) {} }
+
+        return { unlockAndEnable, toggle, playFoley, playCarolStep, preload };
       })();
+
+      // 页面加载即预解码音效（AudioContext 此时可能 suspended，但 decodeAudioData 可用），
+      // 这样首次点击就能直接出声，而不是退回合成音。首次交互时再 resume。
+      try { SoundEngine.preload(); } catch (_) {}
+      // 首次交互解锁音频：手机上常见问题是缺少用户手势去 resume AudioContext
+      ['pointerdown', 'touchstart', 'keydown'].forEach((ev) => {
+        window.addEventListener(ev, () => { try { SoundEngine.unlockAndEnable(); } catch (_) {} }, { once: true, passive: true });
+      });
+      console.log('[MochiTree] audio build: unified-sample-v3 (preload + pending replay)');
 
       // =========================================================================
       // 3. Exact 1:1 Mochi Frog 9-Frame 360° Turntable Atlas & Eye Rig
