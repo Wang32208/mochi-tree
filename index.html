@@ -1829,10 +1829,11 @@
         let enabled = false;
         let carolCursor = 0;
 
-        // ---- 采样音效：assets/sfx/<kind>.mp3 存在时覆盖对应的合成音 ----
-        // 想换音效只需替换同名文件，无需改代码；文件缺失/解码失败会自动退回原来的合成音。
-        const SAMPLE_SRC = { click: 'assets/sfx/click.mp3' };
-        const SAMPLE_GAIN = { click: 0.75 };
+        // ---- 采样音效：assets/sfx/all.mp3 统一替换所有音效 ----
+        // 现在所有音效（click/extrude/pinch/bounce/celesta/reveal）都播同一个采样；
+        // 文件缺失/解码失败时自动退回原来的合成音。
+        const SAMPLE_SRC = { all: 'assets/sfx/click.mp3' };
+        const SAMPLE_GAIN = { all: 0.75 };
         const sampleBufs = new Map();
         let sampleLoading = false;
         let lastSampleSrc = null;
@@ -1908,8 +1909,8 @@
           const now = ac.currentTime;
 
           try {
-            // 优先播放采样音效（如 assets/sfx/click.mp3），没有则走下面的合成音
-            if (playSample(kind)) return;
+            // 所有音效统一播放采样（assets/sfx/click.mp3），缺失则走下面的合成音
+            if (playSample('all')) return;
 
             if (kind === 'click') {
               const osc = ac.createOscillator();
